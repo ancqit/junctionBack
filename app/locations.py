@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -137,14 +138,23 @@ def list_localities(
     if not city_name:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="city must not be blank")
 
-    if cities.find_one({"name": city_name}) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="City not found")
+    city_doc = cities.find_one({"name": city_name})
+    if city_doc is None:
+        city_doc = cities.find_one(
+            {"name": {"$regex": f"^{re.escape(city_name)}$", "$options": "i"}}
+        )
+    if city_doc is None:
+        # New city is not in the catalog yet. Return an empty list so clients
+        # can open the locality picker and POST /locations/add-junction
+        # (Nominatim) instead of treating this as a hard miss.
+        return LocalityListResponse(city=city_name, localities=[])
 
+    canonical = city_doc["name"]
     names = [
         document["name"]
-        for document in localities.find({"city": city_name}).sort("name", 1)
+        for document in localities.find({"city": canonical}).sort("name", 1)
     ]
-    return LocalityListResponse(city=city_name, localities=names)
+    return LocalityListResponse(city=canonical, localities=names)
 
 
 @router.post("/add-junction", response_model=AddJunctionResponse, status_code=status.HTTP_201_CREATED)
